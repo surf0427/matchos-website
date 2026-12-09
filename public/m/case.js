@@ -1,4 +1,5 @@
-// The e-mail case page: one report case on a Moment or a Moment comment.
+// The e-mail case page: one report case on a Moment, a Moment comment, a
+// Challenge or a Challenge record (the last two since 20262320000000).
 //
 // The link in the operator's e-mail is /m/case#t=<token>. The token stays in the
 // fragment (never sent in a request line, never in a log) and goes to the
@@ -26,9 +27,13 @@
     harassment: "嫌がらせ", inappropriate_behavior: "不適切な行為", nudity: "性的な内容",
     violence: "暴力", underage: "未成年の疑い", spam: "スパム", scam: "詐欺", other: "その他",
     "text:contact_solicitation": "外部連絡先への誘導（自動ルール）",
-    "screen:review": "AI判定（要確認）", "screen:block": "AI判定（違反の疑い）"
+    "screen:review": "AI判定（要確認）", "screen:block": "AI判定（違反の疑い）",
+    dangerous_activity: "危険な内容", fake_record: "虚偽の記録",
+    unfair_rejection: "不当な却下", unfair_removal: "不当な除外"
   };
-  var TARGET = { moment: "Moment投稿", moment_comment: "Momentのコメント" };
+  var TARGET = { moment: "Moment投稿", moment_comment: "Momentのコメント",
+                 challenge: "Challenge", challenge_submission: "Challengeの提出記録" };
+  function isChallenge(t) { return t === "challenge" || t === "challenge_submission"; }
   var RULE = {
     contact_handle: "外部アプリ名とIDらしき文字列",
     contact_request: "外部アプリでの連絡を求める文",
@@ -50,6 +55,27 @@
     restore: { label: "違反なし・公開に戻す", cls: "primary",
                confirm: "自動判定による非表示を解除し、全員に公開します。", done: "違反なしとして公開に戻しました" }
   };
+  // A Challenge case: the same two decisions, said for what they do there.
+  var CHALLENGE_DECISION = {
+    challenge: {
+      remove: { label: "Challengeを停止する", cls: "danger",
+                confirm: "このChallengeを停止します。主催者以外の全員から見えなくなり、参加・提出もできなくなります。グループチャットはそのまま残ります。",
+                done: "Challengeを停止しました" },
+      dismiss: { label: "違反なしで閉じる", cls: "",
+                 confirm: "違反なしとして案件を閉じます。Challengeは変わりません。", done: "違反なしで閉じました" }
+    },
+    challenge_submission: {
+      remove: { label: "この記録を無効にする", cls: "danger",
+                confirm: "この提出記録を無効にします。順位・合計・達成状況から除外され、結果確定後なら結果が訂正されます。",
+                done: "記録を無効にしました" },
+      dismiss: { label: "違反なしで閉じる", cls: "",
+                 confirm: "違反なしとして案件を閉じます。記録は変わりません。", done: "違反なしで閉じました" }
+    }
+  };
+  function decisionSpec(d) {
+    var t = current && current.case ? current.case.target_type : "";
+    return (CHALLENGE_DECISION[t] || DECISION)[d];
+  }
 
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -126,7 +152,10 @@
   }
 
   function closedView(r) {
-    var what = r.outcome === "actioned" ? "対応済み（削除）" : "対応済み（違反なし）";
+    var what = r.outcome === "actioned"
+      ? (r.target_type === "challenge" ? "対応済み（Challenge停止）"
+         : r.target_type === "challenge_submission" ? "対応済み（記録を無効化）" : "対応済み（削除）")
+      : "対応済み（違反なし）";
     var note = (r.note || "").indexOf("restored") >= 0 ? "違反なしとして公開に戻しました。" : "";
     message(what, (r.resolved_at ? jst(r.resolved_at) + "（日本時間）に処理されました。" : "処理済みです。") + note +
       " この案件で同じ操作が繰り返されることはありません。");
@@ -227,6 +256,110 @@
     return row;
   }
 
+  // ------------------------------------------------------- challenge case
+
+  var CH_STATUS = { removed: ["運営が停止済み", "bad"], cancelled: ["主催者が中止", "warn"] };
+  var REC_STATUS = { voided: ["無効（運営）", "bad"], rejected: ["主催者が却下", "warn"],
+                     withdrawn: ["提出者が取り下げ", "warn"], proof_lost: ["証明が失われた", "warn"] };
+  var FORMAT = { individual: "Individual", competitive: "Competitive", cooperative: "Cooperative" };
+
+  function badge(map, key) {
+    var s = map[key];
+    return s ? el("span", "case-badge " + s[1], s[0]) : null;
+  }
+
+  function challengeCard(heading, ch, cls) {
+    var card = el("section", "case-card " + (cls || ""));
+    card.appendChild(el("h2", null, heading));
+    if (!ch) {
+      card.appendChild(el("p", "case-text case-empty", "削除済みです"));
+      return card;
+    }
+    var b = badge(CH_STATUS, ch.status);
+    if (b) card.appendChild(b);
+    card.appendChild(el("p", "case-author", "主催者: " + member(ch.author)));
+    card.appendChild(el("p", "case-time", (FORMAT[ch.format] || ch.format || "") +
+      (ch.starts_at ? " ・ " + jst(ch.starts_at) + "〜" + jst(ch.ends_at) + "（日本時間）" : "") +
+      (ch.member_count != null ? " ・ 参加 " + ch.member_count + "人" : "")));
+    if (ch.media && ch.media.length) card.appendChild(mediaBlock(ch.media));
+    card.appendChild(el("p", "case-title-text", ch.title || "（タイトルなし）"));
+    if (ch.description) card.appendChild(el("p", "case-text", ch.description));
+    if (ch.rules_text) {
+      card.appendChild(el("p", "case-note", "ルール"));
+      card.appendChild(el("p", "case-text", ch.rules_text));
+    }
+    return card;
+  }
+
+  function recordCard(rec, ch) {
+    var card = el("section", "case-card");
+    card.appendChild(el("h2", null, "通報された提出記録"));
+    if (!rec) {
+      card.appendChild(el("p", "case-text case-empty", "削除済みです"));
+      return card;
+    }
+    var b = badge(REC_STATUS, rec.status);
+    if (b) card.appendChild(b);
+    card.appendChild(el("p", "case-author", "提出者: " + member(rec.author)));
+    if (rec.submitted_at) card.appendChild(el("p", "case-time", "提出 " + jst(rec.submitted_at) + "（日本時間）"));
+    var unit = ch ? (ch.unit_label || ch.unit || "") : "";
+    card.appendChild(el("p", "case-title-text", (rec.value != null ? rec.value : "–") + (unit ? " " + unit : "")));
+    if (rec.value_raw != null && rec.unit_raw) {
+      card.appendChild(el("p", "case-note", "入力値: " + rec.value_raw + " " + rec.unit_raw));
+    }
+    card.appendChild(rec.body ? el("p", "case-text", rec.body) : el("p", "case-text case-empty", "（メモなし）"));
+    return card;
+  }
+
+  // The private files (proof videos / photos, a private cover) come only on a
+  // tap: the server records who looked before it returns them, and the links
+  // last two minutes.
+  function evidenceCard(count) {
+    var card = el("section", "case-card");
+    card.appendChild(el("h2", null, "証明・非公開ファイル（" + count + "件）"));
+    if (!count) {
+      card.appendChild(el("p", "case-note", "この通報で保全された非公開ファイルはありません。"));
+      return card;
+    }
+    var out = el("div");
+    var b = el("button", "case-btn", "ファイルを表示（閲覧は記録されます）");
+    b.type = "button";
+    b.addEventListener("click", function () {
+      if (busy) return;
+      busy = true;
+      b.disabled = true;
+      call({ action: "evidence" }).then(function (r) {
+        busy = false;
+        if (r.status !== "open") { show(r); return; }
+        clear(out);
+        var items = (r.items || []).map(function (x) {
+          return { kind: x.kind, url: x.url, poster: x.poster };
+        });
+        if (!items.length) out.appendChild(el("p", "case-note", "表示できるファイルがありません。"));
+        else out.appendChild(mediaBlock(items));
+        out.appendChild(el("p", "case-note", "リンクは2分で無効になります。もう一度見るときは読み込み直してください。"));
+        b.remove();
+      }, function () {
+        busy = false;
+        b.disabled = false;
+        out.textContent = "読み込めませんでした。もう一度お試しください。";
+      });
+    });
+    card.appendChild(b);
+    card.appendChild(out);
+    return card;
+  }
+
+  function challengeCards(r, type) {
+    if (type === "challenge") {
+      body.appendChild(challengeCard("通報されたChallenge", r.target));
+    } else {
+      body.appendChild(recordCard(r.target, r.parent));
+      body.appendChild(challengeCard("提出先のChallenge", r.parent, "case-parent"));
+    }
+    body.appendChild(evidenceCard(r.evidence_count || 0));
+  }
+
   function openView(r) {
     current = r;
     var c = r.case || {};
@@ -238,7 +371,9 @@
     // What is already true about the item.
     var cs = r.content_state;
     if (!r.content_exists) {
-      body.appendChild(el("p", "case-card case-note", "投稿者がすでに削除しています。案件を閉じるだけです。"));
+      body.appendChild(el("p", "case-card case-note", isChallenge(c.target_type)
+        ? "対象はすでに削除されています。案件を閉じるだけです。"
+        : "投稿者がすでに削除しています。案件を閉じるだけです。"));
     } else if (r.auto_held) {
       body.appendChild(holdCard(r));
     } else if (cs && cs.source === "operator" && cs.state !== "visible") {
@@ -258,7 +393,9 @@
     if (!(r.reports || []).length) rep.appendChild(el("p", "case-note", "通報ではなく、自動判定で保留された案件です。"));
 
     body.appendChild(rep);
-    if (c.target_type === "moment_comment") {
+    if (isChallenge(c.target_type)) {
+      challengeCards(r, c.target_type);
+    } else if (c.target_type === "moment_comment") {
       var ctx = el("section", "case-card case-context");
       ctx.appendChild(el("h2", null, "コメント（前後3件）"));
       (r.context_before || []).forEach(function (x) { ctx.appendChild(commentRow(x, false)); });
@@ -270,8 +407,9 @@
     } else {
       body.appendChild(postCard("通報された投稿", r.target));
     }
-    body.appendChild(el("p", "case-note",
-      "BAN・停止・通常の復元は管理画面で行ってください。このリンクは転送しないでください。"));
+    body.appendChild(el("p", "case-note", isChallenge(c.target_type)
+      ? "BAN・停止・Challengeの再開・グループチャットの扱いは管理画面で行ってください。このリンクは転送しないでください。"
+      : "BAN・停止・通常の復元は管理画面で行ってください。このリンクは転送しないでください。"));
     actions(r.decisions || []);
   }
 
@@ -288,7 +426,7 @@
     document.body.appendChild(bar);
     var row = el("div", "case-stack");
     decisions.forEach(function (d) {
-      var spec = DECISION[d];
+      var spec = decisionSpec(d);
       if (!spec) return;
       var b = el("button", "case-btn " + spec.cls, spec.label);
       b.type = "button";
@@ -300,7 +438,7 @@
 
   function confirmStep(decision) {
     if (busy) return;
-    var spec = DECISION[decision];
+    var spec = decisionSpec(decision);
     clear(bar.firstChild);
     var inner = bar.firstChild;
     inner.appendChild(el("p", null, spec.confirm));

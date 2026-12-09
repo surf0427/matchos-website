@@ -88,3 +88,6 @@
 .case-note { color: var(--text-secondary); font-size: 14px; }
 .case-hold { border-color: #f59e0b; }
 .case-match { font-family: ui-monospace, Menlo, monospace; background: rgba(245, 158, 11, 0.14); border-radius: 8px; padding: 6px 10px; margin: 6px 0; overflow-wrap: anywhere; }
+
+/* 20262320000000: Challenge cases */
+.case-title-text { font-size: 19px; font-weight: 700; margin: 0 0 6px; overflow-wrap: anywhere; }
