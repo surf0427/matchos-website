@@ -308,6 +308,12 @@
       card.appendChild(el("p", "case-note", "入力値: " + rec.value_raw + " " + rec.unit_raw));
     }
     card.appendChild(rec.body ? el("p", "case-text", rec.body) : el("p", "case-text case-empty", "（メモなし）"));
+    // A record may use a public Moment as its proof. Voiding the record does
+    // not take that Moment down: if the video itself is the violation, the
+    // console's "Remove linked Moment" does.
+    card.appendChild(el("p", "case-note",
+      "記録を無効にしても、証拠として添付されたMoment投稿そのものは削除されません。" +
+      "動画や写真そのものが違反の場合は、管理画面でその投稿も削除してください。"));
     return card;
   }
 
